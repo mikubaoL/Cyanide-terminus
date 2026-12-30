@@ -11,6 +11,7 @@
 #import "AppDelegate.h"            // round 31: cyanide_launch_trace
 #import "SettingsViewController.h"
 #import "tweaks/location_services.h"
+#import "tweaks/powercuff.h"
 #import "installer/InstallProgressViewController.h"
 #import "UpdateChecker.h"
 #import "FileBrowserViewController.h"
@@ -269,6 +270,11 @@ static BOOL scene_is_carplay_url(NSURL *url) {
     return [url.host.lowercaseString isEqualToString:@"carplay"];
 }
 
+static BOOL scene_is_lpm_poke_url(NSURL *url) {
+    NSString *host = url.host.lowercaseString;
+    return [host isEqualToString:@"lpm-poke"] || [host isEqualToString:@"lpm"];
+}
+
 static BOOL scene_is_power_url(NSURL *url) {
     NSString *host = url.host.lowercaseString;
     return [host isEqualToString:@"respring"] || [host isEqualToString:@"reboot"];
@@ -328,16 +334,6 @@ static BOOL scene_is_power_url(NSURL *url) {
         [self setPendingURL:url completion:completion coldLaunched:cold];   // sceneDidBecomeActive runs it
         [self coverEarlyForURL:url];
     }
-}
-
-+ (BOOL)cy_hasRequest
-{
-    if (g_scene_intent_url) return YES;
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        SceneDelegate *me = (SceneDelegate *)scene.delegate;
-        if ([me isKindOfClass:SceneDelegate.class] && (me.actionInProgress || me.pendingActionURL || me.quietCover)) return YES;
-    }
-    return NO;
 }
 
 // A request from the Control Center toggle (SetLocationServicesIntent, run
@@ -905,8 +901,30 @@ static const double kQuietMinPhase = 0.35;   // a phase stays readable at least 
     });
 }
 
+- (void)handleLPMPokeURL:(NSURL *)url completion:(CYLocationRequestCompletion)requester {
+    NSString *sum = nil;
+    BOOL ok = lpm_poke_notify(&sum);
+    BOOL silent = NO;
+    NSURLComponents *comps = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+    for (NSURLQueryItem *item in comps.queryItems) {
+        if ([item.name.lowercaseString isEqualToString:@"silent"] &&
+            ([item.value isEqualToString:@"1"] || [item.value.lowercaseString isEqualToString:@"true"])) {
+            silent = YES;
+            break;
+        }
+    }
+    if (requester) requester(ok, sum ?: @"");
+    if (!silent) {
+        [self showAlertTitle:@"LPM 满频刷新" message:(sum ?: @"已发送刷新通知")];
+    }
+}
+
 - (void)handleActionURL:(NSURL *)url completion:(CYLocationRequestCompletion)requester coldLaunched:(BOOL)cold
          broughtToFront:(BOOL)broughtToFront {
+    if (scene_is_lpm_poke_url(url)) {
+        [self handleLPMPokeURL:url completion:requester];
+        return;
+    }
     if (scene_is_power_url(url)) {
         [self handlePowerURL:url completion:requester];
         return;
